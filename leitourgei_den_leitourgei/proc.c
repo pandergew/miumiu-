@@ -24,7 +24,22 @@ void *receiver(void *arg){
     struct ctx *c = arg;
     while(1) {
         sem_wait(&c->in->full);
-        printf("P%d received: %s\n", c->id, c->in->msg.text);
+
+        if(c->in->msg.type == TERM) {
+            sem_post(&c->in->empty);
+            printf("P%d: TERM received, terminating\n", c->id);
+        
+            //stelnei TERM pisw gia na kleisei h antistrofh diadromh 
+            sem_wait(&c->out->empty);
+            c->out->msg.type = TERM;
+            sem_post(&c->out->full);
+            
+            exit(0);
+        }
+        if(c->in->msg.type == FAILED)
+            printf("Message not delivered: %s\n", c->in->msg.text);
+        else 
+            printf("P%d received: %s\n", c->id, c->in->msg.text);
         sem_post(&c->in->empty);
     }
     return NULL;
@@ -84,8 +99,15 @@ int main(int argc, char *argv[]){
 
         sem_wait(&c.out->empty);
         strcpy(c.out->msg.text, line);
-        c.out->msg.type = DATA;
+        
+        if(strcmp(line, "TERM") == 0)
+            c.out->msg.type = TERM;
+        else
+            c.out->msg.type = DATA;
+
         sem_post(&c.out->full);
+        if(c.out->msg.type == TERM) 
+            break;
     }
 
     return 0;

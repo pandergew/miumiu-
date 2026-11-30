@@ -9,7 +9,7 @@
 // message shared memory 
 #define SHM_NAME "/msgshm"
 
-enum message_type { DATA, ACK, NACK, TERM };
+enum message_type { DATA, ACK, NACK, TERM, FAILED };
 
 struct message {
     enum message_type type;

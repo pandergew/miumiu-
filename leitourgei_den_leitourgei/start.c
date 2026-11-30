@@ -35,44 +35,93 @@ void corrupt(char *s, double p){
     }
 }
 
-//(stelnei) diabazei apo in kai prosthetei checksum grafei se out
-void encode_loop(struct buffer *in, struct buffer *out){
+//(stelnei) pairnei mhnuma apo thn p to stelenei kai perimenei ACK/NACK 
+void encode_loop(struct buffer *in, struct buffer *out, struct ack_slot *ack, int n, struct buffer *to_p){
     while(1){
         sem_wait(&in->full);
-        struct message m = in->msg;
+        struct message m = in->msg; /*antistrofo gia epanametadosh*/
         sem_post(&in->empty);
 
+        if(m.type == TERM){
+            sem_wait(&out->empty);
+            out->msg = m;
+            sem_post(&out->full);
+            return;
+        }
+
+        m.type = DATA;
         sprintf(m.checksum, "%08x", hash(m.text));
 
-        sem_wait(&out->empty);
-        out->msg = m;
-        sem_post(&out->full);
+        for(int attempt = 1; attempt <=n; attempt++){
+            sem_wait(&out->empty);
+            out->msg = m;
+            sem_post(&out->full);    
+            
+            sem_wait(&ack->ready); /*koimatai mexri ACK/NACK*/
+            if(ack->reply == ACK) 
+                break;
+            if(attempt == n){
+                //printf("Message not delivered after %d attempts: %s\n", n, m.text);
+                struct message f;
+                memset(&f, 0, sizeof(f));
+                f.type = FAILED;
+                strcpy(f.text, m.text); /*poio mhnuma apetuxe*/
+
+                sem_wait(&to_p->empty);
+                to_p->msg = f;
+                sem_post(&to_p->full);
+            }
+        }
     }
 }
 
-//(pairnei) diabazei apo in kai elegxei checksum grafei se out an kai einai swsto
-void decode_loop(struct buffer *in, struct buffer *out){
+//(pairnei) elegxei checksum prowthei sthn P, stelnei ACK/NACK pisw
+void decode_loop(struct buffer *in, struct buffer *to_p, struct buffer *reply_out, struct ack_slot *ack){
     while(1){
         sem_wait(&in->full);
         struct message m = in->msg;
         sem_post(&in->empty);
+
+        if(m.type == TERM){
+            sem_wait(&to_p->empty);
+            to_p->msg =m;
+            sem_post(&to_p->full);
+            return;
+        }
+
+        if(m.type ==ACK || m.type == NACK){
+            /*apanthsh gia diko mas mhnuma: jupna ton apostolea*/
+            ack->reply = m.type;
+            sem_post(&ack->ready);
+            continue;
+        }
+
 
         char cs[MAX_CHECKSUM +1];
         sprintf(cs, "%08x", hash(m.text));
 
+        struct message r;
+        memset(&r, 0, sizeof(r));
+
         if(strcmp(cs, m.checksum) == 0){
-            sem_wait(&out->empty);
-            out->msg = m;
-            sem_post(&out->full);
+            sem_wait(&to_p->empty);
+            to_p->msg = m;
+            sem_post(&to_p->full);
+            r.type = ACK;
         }
         else {
-            printf("checksum mismatch, would send NACK\n");
+            r.type = NACK;
+            //printf("checksum mismatch, would send NACK\n");
         }
+
+        sem_wait(&reply_out->empty);
+        reply_out->msg = r;
+        sem_post(&reply_out->full);
     }
 }
 
 
-//kanali pou diabazei apo in kai alloiwnei grafei se out
+//kanali pou alloiwnei mono ta DATA
 void chan_loop(struct buffer *in, struct buffer *out, double p){
     srand(time(NULL) ^ getpid());
     while(1){
@@ -80,12 +129,17 @@ void chan_loop(struct buffer *in, struct buffer *out, double p){
         struct message m = in->msg;
         sem_post(&in->empty);
 
-        corrupt(m.text, p);
-        corrupt(m.checksum, p);
+        if(m.type == DATA){
+            corrupt(m.text, p);
+            corrupt(m.checksum, p);
+        }
 
         sem_wait(&out->empty);
         out->msg = m;
         sem_post(&out->full);
+        
+        if(m.type == TERM)
+            return;
     }
 }
 
@@ -192,12 +246,12 @@ int main(int argc, char *argv[]) {
         }
         if(kids[k] == 0){
             switch (k){
-                case 0: encode_loop(&sh->p1_to_enc1, &sh->enc1_to_chan); break;
-                case 1: decode_loop(&sh->chan_to_enc1, &sh->enc1_to_p1); break;
+                case 0: encode_loop(&sh->p1_to_enc1, &sh->enc1_to_chan, &sh->ack1, n, &sh->enc1_to_p1); break;
+                case 1: decode_loop(&sh->chan_to_enc1, &sh->enc1_to_p1, &sh->enc1_to_chan, &sh->ack1); break;
                 case 2: chan_loop(&sh->enc1_to_chan, &sh->chan_to_enc2, p); break;
                 case 3: chan_loop(&sh->enc2_to_chan, &sh->chan_to_enc1, p); break;
-                case 4: encode_loop(&sh->p2_to_enc2, &sh->enc2_to_chan); break;
-                case 5: decode_loop(&sh->chan_to_enc2, &sh->enc2_to_p2); break;
+                case 4: encode_loop(&sh->p2_to_enc2, &sh->enc2_to_chan, &sh->ack2, n, &sh->enc2_to_p2); break;
+                case 5: decode_loop(&sh->chan_to_enc2, &sh->enc2_to_p2, &sh->enc2_to_chan, &sh->ack2); break;
             }
             return 0; /*to plano einai oti den tha ftasei pote edw giati oi braxei einai apeiroi */
         }
@@ -205,10 +259,20 @@ int main(int argc, char *argv[]) {
     for(int k=0; k<6; k++){
         wait(NULL);
     }
-    //printf("Parent: child finished\n");
 
     //printf("in enc1-to-chan: %s | %s\n", sh->enc1_to_chan.msg.text, sh->enc1_to_chan.msg.checksum);    
-    //printf("in chan-to-enc2: %s | %s\n", sh->chan_to_enc2.msg.text, sh->chan_to_enc2.msg.checksum);
+    for (int i = 0; i<8; i++){
+        sem_destroy(&all[i]->empty);
+        sem_destroy(&all[i]->full);
+    }
+    sem_destroy(&sh->ack1.ready);
+    sem_destroy(&sh->ack2.ready);
+
+    munmap(sh, sizeof(struct shared));
+    close(fd);
+    shm_unlink(SHM_NAME);
+
+    printf("All processes terminated, IPC removed.\n");
 
     return 0;
 }
