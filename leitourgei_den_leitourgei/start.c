@@ -35,6 +35,64 @@ void corrupt(char *s, double p){
     }
 }
 
+//(stelnei) diabazei apo in kai prosthetei checksum grafei se out
+void encode_loop(struct buffer *in, struct buffer *out){
+    while(1){
+        sem_wait(&in->full);
+        struct message m = in->msg;
+        sem_post(&in->empty);
+
+        sprintf(m.checksum, "%08x", hash(m.text));
+
+        sem_wait(&out->empty);
+        out->msg = m;
+        sem_post(&out->full);
+    }
+}
+
+//(pairnei) diabazei apo in kai elegxei checksum grafei se out an kai einai swsto
+void decode_loop(struct buffer *in, struct buffer *out){
+    while(1){
+        sem_wait(&in->full);
+        struct message m = in->msg;
+        sem_post(&in->empty);
+
+        char cs[MAX_CHECKSUM +1];
+        sprintf(cs, "%08x", hash(m.text));
+
+        if(strcmp(cs, m.checksum) == 0){
+            sem_wait(&out->empty);
+            out->msg = m;
+            sem_post(&out->full);
+        }
+        else {
+            printf("checksum mismatch, would send NACK\n");
+        }
+    }
+}
+
+
+//kanali pou diabazei apo in kai alloiwnei grafei se out
+void chan_loop(struct buffer *in, struct buffer *out, double p){
+    srand(time(NULL) ^ getpid());
+    while(1){
+        sem_wait(&in->full);
+        struct message m = in->msg;
+        sem_post(&in->empty);
+
+        corrupt(m.text, p);
+        corrupt(m.checksum, p);
+
+        sem_wait(&out->empty);
+        out->msg = m;
+        sem_post(&out->full);
+    }
+}
+
+
+
+
+
 
 int main(int argc, char *argv[]) {
     //pithanothta alloiwshs
@@ -119,101 +177,38 @@ int main(int argc, char *argv[]) {
     //pou egrace tis arxikes times twn shmaforwn mesa sthn mnhmh ) 
     //to megethos (2624) den allaje pou epishs deixnei oti douleuei swsta to programma afou exoume orisei to megethos me to ftrucate 
 
+    sem_init(&sh->ack1.ready, 1, 0);
+    sem_init(&sh->ack2.ready, 1, 0);
+
 
     //to pid_t used for storing process ids leei sto man.archlinux.org
-    pid_t pid = fork(); /*creating a new process (called child process) skecou to san dentro tha pw kai h phgh apo thn opoia to peira einai to geeks*/
-    if(pid == -1){
-        perror("fork fail (pid)");
-        return 1;
-    }
-    if(pid == 0){
-        while (1){
-        //enc1: diabazei apo thn p1
-        sem_wait(&sh->p1_to_enc1.full); /*koimatai mexri na uparjei mhnuma*/
-        
-        //testing
-        //char cs[MAX_CHECKSUM + 1];
-        //sprintf(cs, "%08x", hash(sh->p1_to_enc1.msg.text)); /* grafei ton arithmo se hex me 8 chfia (me mhdenika mprosta) ara xwraei akribws sta max-checksum+1 byte*/
-        //printf("ENC1 received: %s (checksum %s)\n", sh->p1_to_enc1.msg.text, cs);
-        // telos testing
-
-        struct message m = sh->p1_to_enc1.msg; /*antigraf to mhnuma */        
-        sem_post(&sh->p1_to_enc1.empty); /*o buffer ths p1 eleutherwthhke*/
-
-        sprintf(m.checksum, "%08x", hash(m.text)); /*prosthetei checksum*/
-
-        /*grafei pros chan*/
-        sem_wait(&sh->enc1_to_chan.empty);
-        sh->enc1_to_chan.msg = m; 
-        sem_post(&sh->enc1_to_chan.full);
+    //pid_t pid = fork(); /*creating a new process (called child process) skecou to san dentro tha pw kai h phgh apo thn opoia to peira einai to geeks*/
+    pid_t kids[6];
+    for(int k = 0; k < 6; k++){
+        kids[k] = fork();
+        if(kids[k] == -1){
+            perror("fork fail");
+            return 1;
         }
-    }
-
-    //prepei to 3o paidi prin ton gonea (gitai o goneas eipame exei wait)
-    pid_t pid3 = fork();
-    if(pid3 == -1){
-        perror("fail fork (pid3)");
-        return 1;
-    }
-    if(pid3 == 0){
-        while(1){
-            //pali to idio me tis alles duo fores + kai to testing 
-            sem_wait(&sh->chan_to_enc2.full);
-            struct message m = sh->chan_to_enc2.msg;
-            sem_post(&sh->chan_to_enc2.empty);
-
-            char cs[MAX_CHECKSUM + 1];
-            sprintf(cs, "%08x", hash(m.text));
-
-            if(strcmp(cs, m.checksum) == 0){
-                printf("ENC2: ok, message accepted: %s\n", m.text);
-                
-                ///allagh pou mporei na kanei problhmaaaaaaaa
-                sem_wait(&sh->enc2_to_p2.empty);
-                sh->enc2_to_p2.msg = m;
-                sem_post(&sh->enc2_to_p2.full);
+        if(kids[k] == 0){
+            switch (k){
+                case 0: encode_loop(&sh->p1_to_enc1, &sh->enc1_to_chan); break;
+                case 1: decode_loop(&sh->chan_to_enc1, &sh->enc1_to_p1); break;
+                case 2: chan_loop(&sh->enc1_to_chan, &sh->chan_to_enc2, p); break;
+                case 3: chan_loop(&sh->enc2_to_chan, &sh->chan_to_enc1, p); break;
+                case 4: encode_loop(&sh->p2_to_enc2, &sh->enc2_to_chan); break;
+                case 5: decode_loop(&sh->chan_to_enc2, &sh->enc2_to_p2); break;
             }
-            else{
-                printf("ENC2: checksum mismatch would send NACK\n");
-            }
+            return 0; /*to plano einai oti den tha ftasei pote edw giati oi braxei einai apeiroi */
         }
     }
-
-
-    //apo edw kai katw sunexizei o gonas
-
-    pid_t pid2 = fork();
-    if(pid2 == -1){
-        perror("fail fork gonea (pid2)");
-        return 1;
+    for(int k=0; k<6; k++){
+        wait(NULL);
     }
-    if(pid2 == 0 ){
-        srand(time(NULL) ^ getpid()); /*diaforetikoi tuxaioi arithmoi */
-        
-        while(1){
-
-        //ta idia me apo panw den ta jana ejhgw sugnwmh 
-        sem_wait(&sh->enc1_to_chan.full);
-        struct message m  = sh->enc1_to_chan.msg;
-        sem_post(&sh->enc1_to_chan.empty);
-
-        corrupt(m.text, p);
-        corrupt(m.checksum, p);
-
-        sem_wait(&sh->chan_to_enc2.empty);
-        sh->chan_to_enc2.msg = m;
-        sem_post(&sh->chan_to_enc2.full);
-        }
-    }
-
-
-    wait(NULL); /*trith fora*/
-    wait(NULL); /*deuterh fora*/
-    wait(NULL); /*mexri na teleiwsei to paidi*/
-    printf("Parent: child finished\n");
+    //printf("Parent: child finished\n");
 
     //printf("in enc1-to-chan: %s | %s\n", sh->enc1_to_chan.msg.text, sh->enc1_to_chan.msg.checksum);    
-    printf("in chan-to-enc2: %s | %s\n", sh->chan_to_enc2.msg.text, sh->chan_to_enc2.msg.checksum);
+    //printf("in chan-to-enc2: %s | %s\n", sh->chan_to_enc2.msg.text, sh->chan_to_enc2.msg.checksum);
 
     return 0;
 }

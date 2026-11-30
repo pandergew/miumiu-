@@ -23,6 +23,11 @@ struct buffer {
     sem_t full;
 };
 
+struct ack_slot{
+    enum message_type reply; /*ACK h NACK*/
+    sem_t ready; /*jupna ton apostolea*/
+};
+
 //buffer
 struct shared {
     struct buffer p1_to_enc1;
@@ -33,6 +38,8 @@ struct shared {
     struct buffer enc2_to_chan;
     struct buffer enc2_to_p2;
     struct buffer p2_to_enc2;
+    struct ack_slot ack1; /*apanthseis pros thn enc1*/
+    struct ack_slot ack2; /*apanthseis pros thn enc2*/
 };
 
 #endif
