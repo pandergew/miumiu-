@@ -4,10 +4,8 @@ LDFLAGS = -pthread
 LDLIBS = -lrt
 
 PROGS = start proc
-SRCS = start.c proc.c common.h Makefile README.md
-TAR = cw1.tar
 
-.PHONY: all clean cleanipc tar
+.PHONY: all clean cleanipc
 
 all: $(PROGS)
 
@@ -19,9 +17,9 @@ proc: proc.o
 #τα αντικείμενα εξαρτώνται από το κοινό header
 start.o proc.o: common.h
 
-#διαγραφή εκτελέσιμων, object files και του tar
+#διαγραφή εκτελέσιμων, object files 
 clean:
-		rm -f $(PROGS) *.o $(TAR)
+		rm -f $(PROGS) *.o
 
 #διαγραφή της κοινόχρηστης μνήμης αν η start διακόπηκε (πχ με Ctrl-C)
 cleanipc:
