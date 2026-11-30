@@ -9,7 +9,29 @@
 
 #include <sys/wait.h>
 
+#include <pthread.h>
+
 #include "common.h"
+
+//gia na perasoume dedomena sto thread 
+struct ctx {
+    struct buffer *out; /*buffer pou grafw (pros enc)*/
+    struct buffer *in; /*buffer pou diabazw (apo enc)*/
+    int id;
+};
+
+void *receiver(void *arg){
+    struct ctx *c = arg;
+    while(1) {
+        sem_wait(&c->in->full);
+        printf("P%d received: %s\n", c->id, c->in->msg.text);
+        sem_post(&c->in->empty);
+    }
+    return NULL;
+}
+
+
+
 
 int main(int argc, char *argv[]){
     if(argc != 2){
@@ -38,11 +60,32 @@ int main(int argc, char *argv[]){
     //printf("I am P%d\n", id);
     //printf("proc reads: %s\n", sh->p1_to_enc1.msg.text);
 
+
+
+   ///den ta prohgoumena if xreiazesai giati exeis thn receiver 
+
+    struct ctx c;
+    c.id = id;
     if(id == 1){
-        sem_wait(&sh->p1_to_enc1.empty); /*perimenei eleutherh thesh*/
-        strcpy(sh->p1_to_enc1.msg.text, "hello ENC1");
-        sh->p1_to_enc1.msg.type = DATA;
-        sem_post(&sh->p1_to_enc1.full); /*eidopoiei oti uparxei mhnuma */
+        c.out = &sh->p1_to_enc1;
+        c.in = &sh->enc1_to_p1;
+    }
+    else {
+        c.out = &sh->p2_to_enc2;
+        c.in = &sh->enc2_to_p2;
+    }
+
+    pthread_t t;
+    pthread_create(&t, NULL, receiver, &c);
+    
+    char line[MAX_TEXT + 1];
+    while (fgets(line, sizeof(line), stdin) != NULL){
+        line[strcspn(line, "\n")] = '\0';
+
+        sem_wait(&c.out->empty);
+        strcpy(c.out->msg.text, line);
+        c.out->msg.type = DATA;
+        sem_post(&c.out->full);
     }
 
     return 0;

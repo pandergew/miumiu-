@@ -127,6 +127,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     if(pid == 0){
+        while (1){
         //enc1: diabazei apo thn p1
         sem_wait(&sh->p1_to_enc1.full); /*koimatai mexri na uparjei mhnuma*/
         
@@ -145,8 +146,7 @@ int main(int argc, char *argv[]) {
         sem_wait(&sh->enc1_to_chan.empty);
         sh->enc1_to_chan.msg = m; 
         sem_post(&sh->enc1_to_chan.full);
-
-        return 0;
+        }
     }
 
     //prepei to 3o paidi prin ton gonea (gitai o goneas eipame exei wait)
@@ -156,25 +156,27 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     if(pid3 == 0){
-        //pali to idio me tis alles duo fores + kai to testing 
-        sem_wait(&sh->chan_to_enc2.full);
-        struct message m = sh->chan_to_enc2.msg;
-        sem_post(&sh->chan_to_enc2.empty);
+        while(1){
+            //pali to idio me tis alles duo fores + kai to testing 
+            sem_wait(&sh->chan_to_enc2.full);
+            struct message m = sh->chan_to_enc2.msg;
+            sem_post(&sh->chan_to_enc2.empty);
 
-        char cs[MAX_CHECKSUM + 1];
-        sprintf(cs, "%08x", hash(m.text));
+            char cs[MAX_CHECKSUM + 1];
+            sprintf(cs, "%08x", hash(m.text));
 
-        if(strcmp(cs, m.checksum) == 0){
-            printf("ENC2: ok, message accepted: %s\n", m.text);
-            
-            sem_wait(&sh->chan_to_enc2.empty);
-            sh->enc2_to_p2.msg = m;
-            sem_post(&sh->enc2_to_p2.full);
+            if(strcmp(cs, m.checksum) == 0){
+                printf("ENC2: ok, message accepted: %s\n", m.text);
+                
+                ///allagh pou mporei na kanei problhmaaaaaaaa
+                sem_wait(&sh->enc2_to_p2.empty);
+                sh->enc2_to_p2.msg = m;
+                sem_post(&sh->enc2_to_p2.full);
+            }
+            else{
+                printf("ENC2: checksum mismatch would send NACK\n");
+            }
         }
-        else{
-            printf("ENC2: checksum mismatch would send NACK\n");
-        }
-        return 0;
     }
 
 
@@ -187,6 +189,8 @@ int main(int argc, char *argv[]) {
     }
     if(pid2 == 0 ){
         srand(time(NULL) ^ getpid()); /*diaforetikoi tuxaioi arithmoi */
+        
+        while(1){
 
         //ta idia me apo panw den ta jana ejhgw sugnwmh 
         sem_wait(&sh->enc1_to_chan.full);
@@ -199,8 +203,7 @@ int main(int argc, char *argv[]) {
         sem_wait(&sh->chan_to_enc2.empty);
         sh->chan_to_enc2.msg = m;
         sem_post(&sh->chan_to_enc2.full);
-        return 0;
-
+        }
     }
 
 
