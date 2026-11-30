@@ -12,6 +12,8 @@
 
 #include <pthread.h>
 
+#include <errno.h>
+
 #include "common.h"
 
 //hash
@@ -168,6 +170,26 @@ void *run_task(void *arg){
     return NULL;
 }
 
+int parse_double(const char *s, double *out){
+    char *end;
+    errno = 0;
+    double v = strtod(s, &end);
+    if(end == s || *end != '\0' || errno != 0)
+        return 0; /*apotuxia*/
+    *out = v;
+    return 1; /*epituxia*/
+}
+
+int parse_int(const char *s, int *out){
+    char *end;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if(end == s || *end != '\0' || errno != 0 || v < 1 || v > 1000000)
+        return 0;
+    *out = (int)v;
+    return 1;
+}
+
 
 int main(int argc, char *argv[]) {
     //pithanothta alloiwshs
@@ -183,10 +205,18 @@ int main(int argc, char *argv[]) {
 
     //o broxos pou tha diabazei ta zeugaria
     for(int i = 1; i < argc; i+=2){
-        if(strcmp(argv[i], "-p") == 0)
-            p = atof(argv[i + 1]);
-        else if(strcmp( argv[i], "-n") == 0)
-            n = atoi(argv[i + 1]);
+        if(strcmp(argv[i], "-p") == 0){
+            if(!parse_double(argv[i + 1], &p)){
+                fprintf(stderr, "Usage: %s -p <probability> -n <attempts>\n", argv[0]);
+                return 1;
+            }
+        }
+        else if(strcmp( argv[i], "-n") == 0){
+            if(!parse_int(argv[i + 1], &n)){
+                fprintf(stderr, "Usage: %s -p <probability> -n <attempts>\n", argv[0]);
+                return 1;
+            }
+        }
         else{
             fprintf(stderr, "Usage: %s -p <probability> -n <attempts>\n", argv[0]);
             return  1;
