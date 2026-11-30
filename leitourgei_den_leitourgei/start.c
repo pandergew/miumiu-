@@ -10,6 +10,8 @@
 #include <sys/wait.h>
 #include <time.h>
 
+#include <pthread.h>
+
 #include "common.h"
 
 //hash
@@ -145,7 +147,26 @@ void chan_loop(struct buffer *in, struct buffer *out, double p){
 
 
 
+struct task{
+    int kind; /*0 = encode, 1= decode, 2= chan*/
+    struct buffer *in;
+    struct buffer *out;
+    struct buffer *to_p; /*gia encode: buffer pros thn P*/
+    struct buffer*reply_out; /*gia decode: pou stelnw ACK/NACK */
+    struct ack_slot *ack;
+    int n;
+    double p;
+};
 
+void *run_task(void *arg){
+    struct task *t = arg;
+    switch (t->kind){
+        case 0: encode_loop(t->in, t->out, t->ack, t->n, t->to_p); break;
+        case 1: decode_loop(t->in, t->to_p, t->reply_out, t->ack); break; /*gia to decode to to_p einai o buffer pros thn P gia auto to jana xrhsimopoioume*/
+        case 2: chan_loop(t->in, t->out, t->p); break;
+    }
+    return NULL;
+}
 
 
 int main(int argc, char *argv[]) {
@@ -237,26 +258,38 @@ int main(int argc, char *argv[]) {
 
     //to pid_t used for storing process ids leei sto man.archlinux.org
     //pid_t pid = fork(); /*creating a new process (called child process) skecou to san dentro tha pw kai h phgh apo thn opoia to peira einai to geeks*/
-    pid_t kids[6];
-    for(int k = 0; k < 6; k++){
-        kids[k] = fork();
-        if(kids[k] == -1){
+    
+    struct task enc1_a = {0, &sh->p1_to_enc1, &sh->enc1_to_chan, &sh->enc1_to_p1, NULL, &sh->ack1, n, p};
+    struct task enc1_b = {1, &sh->chan_to_enc1, NULL,  &sh->enc1_to_p1, &sh->enc1_to_chan, &sh->ack1, n, p};
+    struct task enc2_a = {0, &sh->p2_to_enc2, &sh->enc2_to_chan, &sh->enc2_to_p2, NULL, &sh->ack2, n, p};
+    struct task enc2_b = {1, &sh->chan_to_enc2, NULL, &sh->enc2_to_p2, &sh->enc2_to_chan, &sh->ack2, n, p};
+    struct task chan_a = {2, &sh->enc1_to_chan, &sh->chan_to_enc2, NULL, NULL, NULL, n, p};
+    struct task chan_b = {2, &sh->enc2_to_chan, &sh->chan_to_enc1, NULL, NULL, NULL, n, p};
+
+    struct task *pairs[3][2] ={
+        {&enc1_a, &enc1_b},
+        {&chan_a, &chan_b}, 
+        {&enc2_a, &enc2_b}
+    };
+
+    
+    for(int k = 0; k < 3; k++){
+        pid_t pid = fork();
+        if(pid == -1){
             perror("fork fail");
             return 1;
         }
-        if(kids[k] == 0){
-            switch (k){
-                case 0: encode_loop(&sh->p1_to_enc1, &sh->enc1_to_chan, &sh->ack1, n, &sh->enc1_to_p1); break;
-                case 1: decode_loop(&sh->chan_to_enc1, &sh->enc1_to_p1, &sh->enc1_to_chan, &sh->ack1); break;
-                case 2: chan_loop(&sh->enc1_to_chan, &sh->chan_to_enc2, p); break;
-                case 3: chan_loop(&sh->enc2_to_chan, &sh->chan_to_enc1, p); break;
-                case 4: encode_loop(&sh->p2_to_enc2, &sh->enc2_to_chan, &sh->ack2, n, &sh->enc2_to_p2); break;
-                case 5: decode_loop(&sh->chan_to_enc2, &sh->enc2_to_p2, &sh->enc2_to_chan, &sh->ack2); break;
-            }
+        if(pid == 0){
+            pthread_t t1, t2;
+            pthread_create(&t1, NULL, run_task, pairs[k][0]);
+            pthread_create(&t2, NULL, run_task, pairs[k][1]);
+            pthread_join(t1, NULL);
+            pthread_join(t2, NULL);
+
             return 0; /*to plano einai oti den tha ftasei pote edw giati oi braxei einai apeiroi */
         }
     }
-    for(int k=0; k<6; k++){
+    for(int k=0; k<3; k++){
         wait(NULL);
     }
 
